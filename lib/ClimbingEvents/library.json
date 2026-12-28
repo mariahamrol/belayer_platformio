@@ -1,0 +1,5 @@
+{
+  "name": "ClimbingEvents",
+  "version": "1.0.5",
+  "build": {"srcDir": "src", "includeDir": "src"}
+}
