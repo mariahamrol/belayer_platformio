@@ -402,9 +402,19 @@ static void updateDisplay() {
   display.show(s);
 }
 
+// Komendy z Serial Monitora. Monitor wysyła znaki od razu po wpisaniu, więc linię składamy
+// sami aż do Entera (readStringUntil kończył po 1 s i dostawał np. samo "s").
 static void serialCommands() {
-  if (!Serial.available()) return;
-  String s = Serial.readStringUntil('\n');
+  static String line;
+  bool complete = false;
+  while (Serial.available() && !complete) {
+    const char c = static_cast<char>(Serial.read());
+    if (c == '\n' || c == '\r') complete = line.length() > 0;
+    else if (line.length() < 48) line += c;
+  }
+  if (!complete) return;
+  String s = line;
+  line = "";
   s.trim();
 #if BELAYER_DEMO
   if (s.startsWith("t ")) { runModelTest(s); return; }

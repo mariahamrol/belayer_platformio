@@ -16,7 +16,7 @@ Tryb ustawia aplikacja (`MODE:DEV` / `MODE:USER`, zależnie od konta) i urządze
 
 ## Scenariusze w `belayer-demo`
 
-Goły devkit ESP32 udaje wspinacza, odtwarzając oznaczone fragmenty nagrań z `src/test_data.h`, z ciągłą wysokością od 0 m. W Serial Monitorze: `s` – lista, `s <nr>` – wybór scenariusza dla następnej sesji. Sesję zaczyna aplikacja albo przycisk BOOT; scenariusz kończy ją sam.
+Goły devkit ESP32 udaje wspinacza, odtwarzając oznaczone fragmenty nagrań z `src/test_data.h`, z ciągłą wysokością od 0 m. W Serial Monitorze (`pio device monitor`, echo i koniec linii ustawione w `platformio.ini`): `s` + Enter – lista, `s 2` + Enter – wybór scenariusza. Wybór niczego nie uruchamia: obowiązuje od następnej sesji, którą zaczyna aplikacja albo przycisk BOOT; scenariusz kończy ją sam. Wybór trwa do restartu ESP (potem znowu 0).
 
 | nr | scenariusz | czego się spodziewać (wg etykiet nagrań) |
 |---|---|---|
