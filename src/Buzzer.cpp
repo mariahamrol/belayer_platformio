@@ -16,11 +16,12 @@ void Buzzer::stop(){
 }
 void Buzzer::playEvent(ClimbingEvent ev){
  if(!Config::BUZZER_ENABLED)return;
- stop();
+ // Wpinka nie może przerwać sygnału odpadnięcia
+ if(playing_&&priority(ev)<priority(current_))return;
+ stop();current_=ev;
  // inny rytm + wysokosc dla kazdego zdarzenia; nieblokujacy millis
  switch(ev){
  case ClimbingEvent::Clip: sequence_[0]={4000,100,0};count_=1;break;
- case ClimbingEvent::Block: sequence_[0]={3000,120,110};sequence_[1]={3000,120,0};count_=2;break;
  case ClimbingEvent::ShortRope:
   sequence_[0]={3500,100,100};sequence_[1]={3500,100,100};sequence_[2]={3500,100,0};count_=3;break;
  case ClimbingEvent::Fall:
@@ -29,6 +30,9 @@ void Buzzer::playEvent(ClimbingEvent ev){
  }
  index_=0;playing_=true;active_=true;output(sequence_[0].frequency);
  nextChange_=millis()+sequence_[0].onMs;
+}
+uint8_t Buzzer::priority(ClimbingEvent ev){
+ return ev==ClimbingEvent::Fall?3:ev==ClimbingEvent::ShortRope?2:1;
 }
 void Buzzer::update(){
  if(!playing_ || !Config::BUZZER_ENABLED)return;

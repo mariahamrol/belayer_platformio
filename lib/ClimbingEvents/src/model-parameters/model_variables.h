@@ -152,14 +152,14 @@ const ei_impulse_t impulse_1196538_1 = {
     .project_name = "Climbing-Events-Detection",
     .impulse_id = 1,
     .impulse_name = "Impulse #1",
-    .deploy_version = 5,
+    .deploy_version = 4,
 
     .nn_input_frame_size = 104,
     // note a sample is 1 value from EVERY channel
-    .raw_sample_count = 30,
+    .raw_sample_count = 60,
     // aka total number of input axes/channels
     .raw_samples_per_frame = 8,
-    .dsp_input_frame_size = 30 * 8,
+    .dsp_input_frame_size = 60 * 8,
     .input_width = 0,
     .input_height = 0,
     .input_frames = 0,
@@ -181,7 +181,7 @@ const ei_impulse_t impulse_1196538_1 = {
 
     .sensor = EI_CLASSIFIER_SENSOR_FUSION,
     .fusion_string = "ax_ms2 + ay_ms2 + az_ms2 + gx_dps + gy_dps + gz_dps + force_n + alt_rel_m",
-    .slice_size = (30/4),
+    .slice_size = (60/4),
     .slices_per_model_window = 4,
 
     .has_anomaly = EI_ANOMALY_TYPE_UNKNOWN,

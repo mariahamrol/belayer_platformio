@@ -1,0 +1,51 @@
+# RopeSync – firmware asekurującego
+
+ESP-NOW (dane wspinacza z `IOT-climber`) → model Edge Impulse → buzzer i ekran, a równolegle log w pamięci flash i BLE do aplikacji RopeSync.
+
+## Wgrywanie (PlatformIO)
+
+`pio run -e belayer -t upload`. Pierwsze wgranie zmienia podział pamięci (`partitions.csv`: program 1,94 MB, log 2 MB), a pierwsze uruchomienie formatuje pamięć logów i trwa kilka sekund dłużej.
+
+**Radio:** wbudowane w ESP32 (ESP-NOW, tryb Long Range). Bez kolejki, potwierdzeń i ponawiania: dane z przerwy w łączności przepadają, a po powrocie od razu są bieżące. Po zmianie `LinkPacket.h` wgraj oba urządzenia. Opis: README w `IOT-climber`.
+
+**Bez wspinacza i radia:** `pio run -e belayer-demo -t upload` na dowolnym ESP32. Program odtwarza prawdziwe nagrania zamiast odbierać radio (pierwsze odpadnięcie po ok. 15 s), a sesję zaczyna i kończy aplikacja albo krótkie wciśnięcie BOOT. Sprawdza BLE, model, log i pobieranie. Przed użyciem z prawdziwym wspinaczem trzeba wgrać z powrotem `belayer`.
+
+W `belayer-demo` można też wpisać w Serial Monitorze `t <plik> <próbka>`, żeby uruchomić model na wybranym oknie nagrania. `e fall`, `e clip`, `e shortRope` odtwarzają dźwięki także w zwykłym programie.
+
+## Co sygnalizuje
+
+| zdarzenie | ekran | dźwięk |
+|---|---|---|
+| odpadnięcie | czerwony | 2 długie, powtarzane co 2,5 s, gdy trwa |
+| krótka lina | żółty | 3 krótkie, powtarzane co 2,5 s, gdy trwa |
+| wpinka | niebieski | 1 krótki |
+| blok | żółty | – |
+
+Progi, liczba potwierdzeń i dźwięk każdej klasy są w `src/EventRules.h`. Model patrzy na okno 3 s, więc sygnał przychodzi po zdarzeniu, a po starcie sesji i po dłuższej przerwie w łączności (ponad 3 zgubione próbki z rzędu) wykrywanie rusza dopiero po 3 s. To pomoc, nie zabezpieczenie.
+
+## Struktura
+
+| plik | rola |
+|---|---|
+| `include/LinkPacket.h`, `include/EspNowRadio.h`, `include/Protocol.h` | protokoły; **identyczne** w `IOT-climber` |
+| `include/Config.h` | piny, radio, czasy, przelicznik siły dla modelu |
+| `RadioReceiver`, `PacketReader.h` | odbiór pakietów, sygnał obecności i komendy dla wspinacza |
+| `DemoClimber` | udawany wspinacz dla `belayer-demo` |
+| `FeatureExtractor`, `GapFiller.h`, `EventDetector` | cechy, uzupełnianie krótkich luk, model |
+| `EventManager`, `EventRules.h` | wyniki modelu → zdarzenia z początkiem i końcem |
+| `SessionLog`, `LogFormat.h` | sesje w LittleFS (ok. 40 minut próbek) |
+| `BleLink`, `Messages.h`, `Downloader` | aplikacja: podgląd, komendy, pobieranie sesji |
+| `Display`, `Buzzer`, `StatusLed` | sygnalizacja |
+| `main.cpp` | stan sesji i połączenie całości |
+
+## Testy na komputerze
+
+```bash
+make -C test/host logic   # pakiety, luki, zdarzenia, format logu
+make -C test/host model   # prawdziwy model na nagraniach: wykryte zdarzenia i fałszywe alarmy
+```
+
+`test/host/` nie jest częścią firmware. 
+## Podmiana modelu
+
+Podmień zawartość `lib/ClimbingEvents/src` na eksport z Edge Impulse (biblioteka Arduino). Długość okna i nazwa pliku `*_inferencing_*.h` nie mają znaczenia, kod bierze je z modelu. Klasy, 8 kanałów i 20 Hz muszą zostać te same, inaczej kompilacja albo start programu zgłosi błąd. Potem uruchom `make -C test/host model` i sprawdź, czy progi nadal pasują.

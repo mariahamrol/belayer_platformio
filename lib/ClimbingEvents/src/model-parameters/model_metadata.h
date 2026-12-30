@@ -94,12 +94,12 @@
 #define EI_CLASSIFIER_PROJECT_ID                 1196538
 #define EI_CLASSIFIER_PROJECT_OWNER              "DwdGr"
 #define EI_CLASSIFIER_PROJECT_NAME               "Climbing-Events-Detection"
-#define EI_CLASSIFIER_PROJECT_DEPLOY_VERSION     5
+#define EI_CLASSIFIER_PROJECT_DEPLOY_VERSION     4
 // How many values the ML model expects, i.e. what the preprocessing (DSP) block outputs.
 #define EI_CLASSIFIER_NN_INPUT_FRAME_SIZE        104
 // Sample frames per inference (window size * frequency). For images: width * height.
 // Note a sample is 1 value from EVERY channel.
-#define EI_CLASSIFIER_RAW_SAMPLE_COUNT           30
+#define EI_CLASSIFIER_RAW_SAMPLE_COUNT           60
 // Values in one sample frame, e.g. 3 for a 3-axis accelerometer. Aka the number of axes.
 #define EI_CLASSIFIER_RAW_SAMPLES_PER_FRAME      8
 // Total number of values to pass into the signal you hand to run_classifier().

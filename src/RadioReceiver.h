@@ -1,20 +1,35 @@
 #pragma once
+// Odbiór ESP-NOW ze wspinacza i sygnał obecności z komendami (opis: include/LinkPacket.h).
 #include <Arduino.h>
-#include <RF24.h>
-#include "Protocol.h"
-#include "NrfFrame.h"
+#include "Config.h"
+#include "PacketReader.h"
+
 class RadioReceiver {
-public:
- bool begin();
- // Jedno kompletne WireSample na wywolanie. Wolaj w petli, az zwroci false.
- bool poll(Proto::WireSample& out,uint8_t& session);
- bool connected() const;
- uint32_t receivedCount()const{return receivedCount_;}
- uint32_t fragmentsCount()const{return fragmentsCount_;}
-private:
- RF24 radio_{16,17,4000000};
- uint8_t assembled_[sizeof(Proto::WireSample)]{};
- uint32_t partialSeq_=0,partialSince_=0,lastSampleMs_=0;
- uint8_t partialSession_=0,parts_=0;
- uint32_t receivedCount_=0,fragmentsCount_=0;
+ public:
+  bool begin();
+  bool ready() const { return ready_; }
+  // Jeden komunikat na wywołanie. Wołaj w pętli, aż zwróci false.
+  bool poll(RadioMessage& out);
+  void maintain();  // nadaje sygnał obecności – wołać w loop()
+  bool connected() const;
+  uint32_t offlineMs() const;
+
+  // Komenda dla wspinacza: powtarzana w sygnale obecności, aż odeśle jej numer
+  void sendCommand(uint8_t command);
+  void cancelCommand() { command_ = 0; }
+  bool commandPending() const { return command_ != 0; }
+  uint8_t pendingCommand() const { return command_; }
+
+  int signalDbm() const;
+  uint8_t receivedPercent() const { return percent_; }
+
+ private:
+  void sendBeacon();
+  PacketReader reader_;
+  bool ready_ = false;
+  uint8_t command_ = 0, commandId_ = 0, climberCmdId_ = 0, percent_ = 0;
+  uint32_t nextBeaconMs_ = 0, nextStatsMs_ = 0;
+  bool hasPacketNo_ = false;
+  uint16_t lastPacketNo_ = 0;
+  uint32_t received_ = 0, expected_ = 0;
 };
