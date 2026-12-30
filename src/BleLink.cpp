@@ -37,6 +37,15 @@ void handleCommand(String value) {
   } else if (value.startsWith("DONE:")) {
     c.type = BleCommand::Done;
     c.uid = strtoul(value.c_str() + 5, nullptr, 16);
+  } else if (value.startsWith("GETSUM:")) {
+    c.type = BleCommand::GetSummary;
+    c.uid = strtoul(value.c_str() + 7, nullptr, 16);
+  } else if (value.startsWith("DEL:")) {
+    c.type = BleCommand::Delete;
+    c.uid = strtoul(value.c_str() + 4, nullptr, 16);
+  } else if (value == "MODE:DEV" || value == "MODE:USER") {
+    c.type = BleCommand::Mode;
+    c.dev = value == "MODE:DEV";
   } else {
     return;
   }

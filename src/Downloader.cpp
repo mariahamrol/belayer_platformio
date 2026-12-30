@@ -2,23 +2,80 @@
 #include "Config.h"
 #include "Messages.h"
 
-bool Downloader::start(uint32_t uid, uint32_t fromSeq) {
+bool Downloader::open(uint32_t uid) {
   cancel();
   const SessionMeta* m = log_.find(uid);
   if (!m) return false;
   file_ = log_.openData(*m);
   if (!file_) return false;
   uid_ = uid;
-  from_ = fromSeq;
   tag_ = m->tag;
   parser_ = LogFormat::Parser();
   chunkLen_ = chunkPos_ = 0;
   samples_.count = predictions_.count = 0;
   hasPending_ = false;
+  profileCount_ = 0;
+  events_ = 0;
   active_ = true;
   nextSendMs_ = millis() + 30;
-  ble_.sendText(Messages::meta(*m));
   return true;
+}
+
+bool Downloader::start(uint32_t uid, uint32_t fromSeq) {
+  if (!open(uid)) return false;
+  summary_ = false;
+  from_ = fromSeq;
+  ble_.sendText(Messages::meta(*log_.find(uid)));
+  return true;
+}
+
+bool Downloader::startSummary(uint32_t uid) {
+  if (!open(uid)) return false;
+  summary_ = true;
+  ble_.sendText(Messages::summary(*log_.find(uid)));
+  return true;
+}
+
+bool Downloader::flushProfile() {
+  if (profileCount_ == 0) return false;
+  ble_.sendText(Messages::profileLine(uid_, profileFirst_, profile_, profileCount_));
+  profileCount_ = 0;
+  return true;
+}
+
+// Najwyżej jedno powiadomienie na wywołanie; rekordy surowych danych (sesje deweloperskie) są pomijane
+void Downloader::pumpSummary() {
+  for (uint16_t scanned = 0; scanned < 400; scanned++) {
+    LogFormat::Record rec;
+    if (!nextRecord(rec)) {
+      nextSendMs_ = millis() + Config::GET_FRAME_INTERVAL_MS;
+      if (flushProfile()) return;
+      ble_.sendText("END:" + Messages::uidText(uid_) + ":" + String(events_));
+      cancel();
+      return;
+    }
+    if (rec.type == LogFormat::REC_EVENT_PARAMS) {
+      nextSendMs_ = millis() + Config::GET_FRAME_INTERVAL_MS;
+      events_++;
+      ble_.sendText(Messages::eventParams(uid_, rec.as<Stats::EventParams>()));
+      return;
+    }
+    if (rec.type == LogFormat::REC_PROFILE) {
+      LogFormat::ProfileRecord p = rec.as<LogFormat::ProfileRecord>();
+      // Luka w sekundach albo pełna linia - wysyłamy to, co zebrane, i zaczynamy nową
+      const bool contiguous = profileCount_ > 0 && p.second == profileFirst_ + profileCount_;
+      if (profileCount_ > 0 && (!contiguous || profileCount_ >= PROFILE_PER_LINE)) {
+        nextSendMs_ = millis() + Config::GET_FRAME_INTERVAL_MS;
+        flushProfile();
+        profileFirst_ = p.second;
+        profile_[profileCount_++] = p.heightCm;
+        return;
+      }
+      if (profileCount_ == 0) profileFirst_ = p.second;
+      profile_[profileCount_++] = p.heightCm;
+    }
+  }
+  nextSendMs_ = millis();
 }
 
 void Downloader::cancel() {
@@ -56,6 +113,7 @@ void Downloader::pump() {
   if (!active_) return;
   if (!ble_.connected()) { cancel(); return; }
   if (static_cast<int32_t>(millis() - nextSendMs_) < 0) return;
+  if (summary_) return pumpSummary();
 
   constexpr size_t SAMPLE = sizeof(Proto::WireSample), PREDICTION = sizeof(Proto::Prediction);
   // Pomijane próbki (telefon już je ma) czytamy porcjami, żeby nie zatrzymać radia
@@ -95,6 +153,8 @@ void Downloader::pump() {
       }
       case LogFormat::REC_EVENT:
         return ble_.sendText(Messages::event(tag_, rec.as<LogFormat::EventRecord>(), false));
+      case LogFormat::REC_EVENT_PARAMS:
+        return ble_.sendText(Messages::eventFromParams(tag_, rec.as<Stats::EventParams>()));
     }
   }
   nextSendMs_ = millis();

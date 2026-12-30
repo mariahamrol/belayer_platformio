@@ -57,6 +57,7 @@ void SessionLog::recover(SessionMeta& m) {
   uint8_t buf[256];
   m.samples = 0;
   m.events = 0;
+  m.summary = Stats::Summary();
   uint32_t lastSeq = 0;
   while (f && !parser.corrupted()) {
     int n = f.read(buf, sizeof(buf));
@@ -73,11 +74,32 @@ void SessionLog::recover(SessionMeta& m) {
         m.durationMs = s.t_ms;
       } else if (rec.type == LogFormat::REC_EVENT) {
         m.events++;
+      } else if (rec.type == LogFormat::REC_EVENT_PARAMS) {
+        // Podsumowanie z pamięci RAM przepadło – odtwarzamy je z zapisanych zdarzeń i profilu
+        Stats::EventParams e = rec.as<Stats::EventParams>();
+        if (e.nr > m.summary.events) {
+          m.summary.events = e.nr;
+          if (e.type < EVENT_CLASSES) m.summary.counts[e.type]++;
+        }
+        if (e.nr > m.events) m.events = e.nr;
+        if (e.peakForceN != Stats::NO_FORCE && (m.summary.maxForceN == Stats::NO_FORCE || e.peakForceN > m.summary.maxForceN)) {
+          m.summary.maxForceN = e.peakForceN;
+          m.summary.maxForceTMs = e.tStartMs;
+        }
+        if (e.tEndMs > m.durationMs) m.durationMs = e.tEndMs;
+      } else if (rec.type == LogFormat::REC_PROFILE) {
+        LogFormat::ProfileRecord p = rec.as<LogFormat::ProfileRecord>();
+        if (m.summary.maxHeightCm == Stats::NO_CM || p.heightCm > m.summary.maxHeightCm) {
+          m.summary.maxHeightCm = p.heightCm;
+          m.summary.maxHeightTMs = static_cast<uint32_t>(p.second) * 1000;
+        }
+        if (m.summary.minHeightCm == Stats::NO_CM || p.heightCm < m.summary.minHeightCm) m.summary.minHeightCm = p.heightCm;
+        if (static_cast<uint32_t>(p.second) * 1000 > m.durationMs) m.durationMs = static_cast<uint32_t>(p.second) * 1000;
       }
     }
   }
   if (f) f.close();
-  m.sentSamples = m.samples > 0 ? lastSeq + 1 : 0;
+  if (m.samples > 0) m.sentSamples = lastSeq + 1;
   m.flags |= SessionMeta::ENDED | SessionMeta::INTERRUPTED;
   writeMeta(m);
 }
@@ -123,7 +145,7 @@ bool SessionLog::ensureSpace(size_t bytes) {
   return true;
 }
 
-bool SessionLog::start(uint8_t tag, uint8_t rateHz, const char* firmware) {
+bool SessionLog::start(uint8_t tag, uint8_t rateHz, const char* firmware, bool raw) {
   if (active_) end(meta_.sentSamples, 0, true);
   meta_ = SessionMeta();
   do meta_.uid = esp_random(); while (meta_.uid == 0 || find(meta_.uid));
@@ -134,11 +156,17 @@ bool SessionLog::start(uint8_t tag, uint8_t rateHz, const char* firmware) {
   meta_.tag = tag;
   meta_.rateHz = rateHz;
   strlcpy(meta_.firmware, firmware, sizeof(meta_.firmware));
+  if (raw) meta_.flags |= SessionMeta::RAW;
   buffered_ = 0;
   active_ = true;
   if (!ok_) return false;
-  // Ok. 0,8 KB/s: próbujemy zapewnić miejsce na 10 minut
-  if (!ensureSpace(500 * 1024) && !ensureSpace(Config::LOG_RESERVE_BYTES)) meta_.flags |= SessionMeta::NO_SPACE;
+  // Surowe dane: ok. 0,8 KB/s - próbujemy zapewnić miejsce na 10 minut. Bez nich sesja zajmuje
+  // kilka KB (zdarzenia i profil 1 Hz), więc wystarcza rezerwa.
+  if (raw) {
+    if (!ensureSpace(500 * 1024) && !ensureSpace(Config::LOG_RESERVE_BYTES)) meta_.flags |= SessionMeta::NO_SPACE;
+  } else if (!ensureSpace(Config::LOG_RESERVE_BYTES)) {
+    meta_.flags |= SessionMeta::NO_SPACE;
+  }
   writeMeta(meta_);
   file_ = LittleFS.open(path(meta_.fileNo, 'd'), "w");
   nextSyncMs_ = millis() + Config::LOG_SYNC_MS;
@@ -161,8 +189,9 @@ void SessionLog::append(uint8_t type, const void* body, size_t len) {
 void SessionLog::sample(const Proto::WireSample& s) {
   if (!active_) return;
   meta_.sentSamples = s.seq + 1;
+  meta_.receivedSamples++;
   meta_.durationMs = s.t_ms;
-  if (!file_ || (meta_.flags & SessionMeta::NO_SPACE)) return;
+  if (!(meta_.flags & SessionMeta::RAW) || !file_ || (meta_.flags & SessionMeta::NO_SPACE)) return;
   append(LogFormat::REC_SAMPLE, &s, sizeof(s));
   meta_.samples++;
 }
@@ -172,15 +201,21 @@ void SessionLog::cal(uint32_t tMs, const Link::CalPayload& c) {
   append(LogFormat::REC_CAL, &r, sizeof(r));
 }
 
-void SessionLog::prediction(const Proto::Prediction& p) { append(LogFormat::REC_PREDICTION, &p, sizeof(p)); }
+void SessionLog::prediction(const Proto::Prediction& p) {
+  if (meta_.flags & SessionMeta::RAW) append(LogFormat::REC_PREDICTION, &p, sizeof(p));
+}
 
-void SessionLog::event(const DetectedEvent& e) {
+void SessionLog::eventParams(const Stats::EventParams& e) {
   if (!active_) return;
-  LogFormat::EventRecord r = {e.nr, static_cast<uint8_t>(e.type), e.tStartMs, e.tEndMs,
-                              static_cast<uint8_t>(e.confidence * 100 + 0.5f), static_cast<uint8_t>(e.signalled)};
-  append(LogFormat::REC_EVENT, &r, sizeof(r));
-  // Zdarzenie po krótkiej przerwie jest zapisywane ponownie z tym samym numerem
+  append(LogFormat::REC_EVENT_PARAMS, &e, sizeof(e));
+  // Zdarzenie wznowione po krótkiej przerwie może być zapisane ponownie z tym samym numerem
+  // (odczyt bierze ostatni rekord danego numeru)
   if (e.nr > meta_.events) meta_.events = e.nr;
+}
+
+void SessionLog::profile(uint16_t second, int16_t heightCm) {
+  LogFormat::ProfileRecord r = {second, heightCm};
+  append(LogFormat::REC_PROFILE, &r, sizeof(r));
 }
 
 void SessionLog::maintain() {
@@ -188,9 +223,10 @@ void SessionLog::maintain() {
   nextSyncMs_ = millis() + Config::LOG_SYNC_MS;
   flushBuffer();
   if (file_) file_.flush();
+  writeMeta(meta_);  // bieżące podsumowanie
   if (!(meta_.flags & SessionMeta::NO_SPACE) && !ensureSpace(Config::LOG_RESERVE_BYTES)) {
     meta_.flags |= SessionMeta::NO_SPACE;
-    Serial.println("[LOG] pamięć pełna – dalej zapisuję tylko zdarzenia i wyniki modelu");
+    Serial.println("[LOG] pamięć pełna – dalej zapisuję tylko zdarzenia i profil");
   }
 }
 
@@ -219,6 +255,15 @@ void SessionLog::markDownloaded(uint32_t uid) {
     m.flags |= SessionMeta::DOWNLOADED;
     writeMeta(m);
   }
+}
+
+bool SessionLog::remove(uint32_t uid) {
+  for (size_t i = 0; i < sessions_.size(); i++) {
+    if (sessions_[i].uid != uid) continue;
+    removeSession(i);
+    return true;
+  }
+  return false;
 }
 
 fs::File SessionLog::openData(const SessionMeta& m) { return LittleFS.open(path(m.fileNo, 'd'), "r"); }

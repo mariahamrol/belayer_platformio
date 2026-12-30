@@ -43,14 +43,29 @@
 //   LINK:<0|1>:<uzupełnione próbki>                   łączność ze wspinaczem
 //   EVT:<znacznik>:<nr>:<etykieta>:<t_start>:<t_end>:<pewność 0-100>:<dźwięk 0|1>
 //        zdarzenie wykryte przez model; puste t_end = jeszcze trwa, potem ten sam nr z końcem.
-//   SES:<uid>:<start_unix_ms>:<czas_ms>:<próbki>:<zdarzenia>:<pobrana 0|1>:<przerwana 0|1>   SES_END
+//   SES:<uid>:<start_unix_ms>:<czas_ms>:<próbki>:<zdarzenia>:<pobrana 0|1>:<przerwana 0|1>
+//       :<maks. wysokość cm>:<wpinki>:<odpadnięcia>:<bloki>:<krótka lina>   SES_END
 //   META:<próbki>:<uid>:<znacznik>:<start_unix_ms>:<Hz>:<przerwana 0|1>:<firmware>   END:<uid>
 //   ERR:NO_CLIMBER   ERR:BUSY   ERR:NOT_FOUND
 //   start_unix_ms = 0: urządzenie nie znało daty (telefon nie był podłączony od włączenia).
 //
+// PODSUMOWANIE SESJI (asekurujący, firmware 2.1+; odpowiedź na GETSUM) – parametry liczy urządzenie:
+//   SUM:<uid>:<start_unix_ms>:<czas_ms>:<maks. wysokość cm>:<czas maks. wysokości ms>:<maks. siła N>
+//       :<czas maks. siły ms>:<min. wysokość cm>:<zdarzenia>:<utracone %>:<flagi>:<firmware>
+//       flagi: 1 przerwana, 2 surowe dane (tryb deweloperski), 4 symulacja
+//   EV:<uid>:<nr>:<etykieta>:<t_start_ms>:<t_end_ms>:<wysokość cm>:<siła maks. N>:<spadek cm>:<pewność>:<dźwięk>
+//       wysokość = tuż przed zdarzeniem; spadek tylko dla fall; ten sam nr może przyjść ponownie (bierz ostatni)
+//   PRF:<uid>:<pierwsza sekunda>:<cm>,<cm>,...      profil wysokości 1 Hz (kolejne sekundy)
+//   END:<uid>:<liczba EV>
+//   ACK:DEL:<uid>   ACK:MODE:<DEV|USER>
+//   INFO:<wersja>:<Hz>:<firmware>:<DEV|USER>:sum    ("sum" = urządzenie obsługuje GETSUM, DEL, MODE)
+//   Puste pole = nieznane (brak barometru / tensometru).
+//
 // KOMENDY telefon -> ESP: START, STOP, TARE, INFO, TIME:<unix_ms>, LIST, GET:<uid>:<od_seq>,
-//   DONE:<uid> (telefon ma całą sesję, urządzenie może ją usunąć), RATE:<Hz> (zawsze 20),
-//   SYNC (najnowsza sesja; zgodność ze starszą aplikacją)
+//   DONE:<uid> (telefon zapisał sesję, urządzenie może ją usunąć, gdy zabraknie miejsca), RATE:<Hz> (zawsze 20),
+//   SYNC (najnowsza sesja; zgodność ze starszą aplikacją),
+//   GETSUM:<uid> (podsumowanie), DEL:<uid> (usuń sesję odrzuconą w aplikacji),
+//   MODE:DEV / MODE:USER (deweloperski: surowe próbki i podgląd na żywo; zwykły: tylko podsumowania)
 
 #include <stdint.h>
 #include <stddef.h>

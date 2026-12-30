@@ -6,9 +6,17 @@
 #include <string.h>
 #include "LinkPacket.h"
 #include "Protocol.h"
+#include "SessionStats.h"
 
+// Rekordy:
+//   'S' próbka, 'P' wynik modelu  – tylko w trybie deweloperskim (surowe dane do uczenia modelu)
+//   'C' odniesienie (tara, p0)    – zawsze
+//   'V' zdarzenie z parametrami   – zawsze (Stats::EventParams)
+//   'H' punkt profilu wysokości   – zawsze, 1 na sekundę
+//   'E' zdarzenie bez parametrów  – tylko odczyt plików ze starszego firmware
 namespace LogFormat {
 constexpr uint8_t REC_SAMPLE = 'S', REC_CAL = 'C', REC_PREDICTION = 'P', REC_EVENT = 'E';
+constexpr uint8_t REC_EVENT_PARAMS = 'V', REC_PROFILE = 'H';
 
 #pragma pack(push, 1)
 struct CalRecord {
@@ -22,6 +30,10 @@ struct EventRecord {
   uint8_t confidence;  // 0..100
   uint8_t signalled;
 };
+struct ProfileRecord {
+  uint16_t second;  // sekunda od startu sesji
+  int16_t heightCm;
+};
 #pragma pack(pop)
 
 constexpr size_t MAX_BODY = sizeof(Proto::WireSample);
@@ -32,10 +44,13 @@ inline size_t bodySize(uint8_t type) {
     case REC_CAL: return sizeof(CalRecord);
     case REC_PREDICTION: return sizeof(Proto::Prediction);
     case REC_EVENT: return sizeof(EventRecord);
+    case REC_EVENT_PARAMS: return sizeof(Stats::EventParams);
+    case REC_PROFILE: return sizeof(ProfileRecord);
     default: return 0;
   }
 }
 static_assert(sizeof(CalRecord) <= MAX_BODY && sizeof(EventRecord) <= MAX_BODY, "MAX_BODY");
+static_assert(sizeof(Stats::EventParams) == 19 && sizeof(ProfileRecord) == 4, "układ rekordów V i H");
 
 struct Record {
   uint8_t type = 0;

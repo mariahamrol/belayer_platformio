@@ -3,6 +3,7 @@
 // Stan sesji trzyma wspinacz (przycisk albo komenda stąd); tutaj sesja zaczyna się i kończy
 // na podstawie jego pakietów, więc start przyciskiem i z aplikacji idzie tą samą drogą.
 #include <Arduino.h>
+#include <Preferences.h>
 #include "BleLink.h"
 #include "Buzzer.h"
 #include "ClimbingEvent.h"
@@ -20,6 +21,7 @@
 #include "RadioReceiver.h"
 #endif
 #include "SessionLog.h"
+#include "SessionStats.h"
 #include "StatusLed.h"
 
 #if BELAYER_DEMO
@@ -37,6 +39,13 @@ static EventManager manager;
 static GapFiller gaps(Config::SAMPLE_INTERVAL_MS, Config::MAX_GAP_SAMPLES);
 static SessionLog sessionLog;
 static Downloader downloader(sessionLog, ble);
+static Stats::SessionStats stats;
+static Preferences prefs;
+
+// Tryb pracy ustawiany przez aplikację (MODE:DEV / MODE:USER) i pamiętany po wyłączeniu.
+// Zwykły: urządzenie liczy parametry zdarzeń, zapisuje podsumowanie, zdarzenia i profil; bez danych na żywo.
+// Deweloperski: dodatkowo surowe próbki i wyniki modelu (log + podgląd na żywo w aplikacji).
+static bool devMode = false;
 
 // --- Stan strumienia ze wspinacza ---
 static bool hasStatus = false;
@@ -93,7 +102,7 @@ static void flushLive() {
 }
 
 static void forwardSample(uint8_t tag, const Proto::WireSample& s) {
-  if (!phone || downloader.active()) { liveCount = 0; return; }
+  if (!devMode || !phone || downloader.active()) { liveCount = 0; return; }
   if (liveCount > 0 && liveTag != tag) flushLive();
   liveTag = tag;
   memcpy(liveFrame + Proto::HEADER_SIZE + liveCount * Proto::SAMPLE_SIZE, &s, Proto::SAMPLE_SIZE);
@@ -105,13 +114,26 @@ static void handleEvents(const EventUpdate& u) {
     const DetectedEvent& e = u.changed[i];
     LogFormat::EventRecord r = {e.nr, static_cast<uint8_t>(e.type), e.tStartMs, e.tEndMs,
                                 static_cast<uint8_t>(e.confidence * 100 + 0.5f), static_cast<uint8_t>(e.signalled)};
-    if (!e.open) sessionLog.event(e);
-    else lastEvent = e.type;
+    if (e.open) {
+      lastEvent = e.type;
+      stats.eventOpened(e);
+    } else {
+      stats.eventClosed(e);
+    }
     ble.sendText(Messages::event(sessionTag, r, e.open));
     Serial.printf("[ZDARZENIE] %u %s %s %.0f%%%s\n", e.nr, eventLabel(e.type), e.open ? "start" : "koniec",
                   e.confidence * 100, e.signalled ? " (dzwiek)" : "");
   }
   if (u.sound != ClimbingEvent::Unknown) buzzer.playEvent(u.sound);
+}
+
+// Zdarzenia z policzonymi parametrami i punkty profilu -> log sesji
+static void drainStats() {
+  Stats::EventParams e;
+  while (stats.takeEvent(e)) sessionLog.eventParams(e);
+  uint16_t second;
+  int16_t heightCm;
+  while (stats.takeProfile(second, heightCm)) sessionLog.profile(second, heightCm);
 }
 
 static void breakModelWindow() {
@@ -125,8 +147,8 @@ static void runModel(uint32_t tMs) {
   Proto::Prediction p{};
   p.t_ms = tMs;
   for (uint8_t i = 0; i < EVENT_CLASSES; i++) p.p[i] = static_cast<uint8_t>(constrain(scores[i], 0.0f, 1.0f) * 255 + 0.5f);
-  sessionLog.prediction(p);
-  if (phone && !downloader.active()) {
+  sessionLog.prediction(p);  // zapisywane tylko w sesji z surowymi danymi
+  if (devMode && phone && !downloader.active()) {
     uint8_t f[Proto::HEADER_SIZE + sizeof(p)];
     Proto::FrameHeader h = {Proto::FRAME_PREDICTION, Proto::VERSION, 1, sessionTag};
     memcpy(f, &h, sizeof(h));
@@ -153,7 +175,8 @@ static void beginSession(uint8_t tag) {
   manager.reset();
   gaps.reset();
   gaps.clearCount();
-  sessionLog.start(tag, climber.rateHz, firmwareText().c_str());
+  stats.reset();
+  sessionLog.start(tag, climber.rateHz, firmwareText().c_str(), devMode);
   // Odniesienie z tego samego pakietu przyjdzie zaraz po statusie; poprzedniej numeracji już nie obowiązuje
   if (hasCal && calTag != tag) { hasCal = false; features.clearCalibration(); }
   ble.sendText(Messages::session(sessionLog.current(), true));
@@ -164,6 +187,9 @@ static void beginSession(uint8_t tag) {
 static void endSession(uint32_t sent, uint16_t overruns, bool interrupted) {
   if (!sessionActive) return;
   handleEvents(manager.interrupt());
+  stats.finish();
+  drainStats();
+  sessionLog.setSummary(stats.summary());
   flushLive();
   sessionLog.end(sent, overruns, interrupted);
   sessionActive = stopRequested = false;
@@ -224,11 +250,19 @@ static void onSample(uint8_t tag, const Proto::WireSample& s) {
   if (!sessionActive || tag != sessionTag) return;
   sessionLog.sample(s);
 
+  // Wysokość i siła z odniesienia (CAL) - te same wzory co w aplikacji
+  float altM = 0, forceN = 0;
+  const bool hasAlt = features.altitude(s, altM);
+  const bool hasForce = features.forceNewtons(s, forceN);
+  stats.addSample(s.t_ms, hasAlt, altM, hasForce, forceN);
+  drainStats();
+
   float x[FeatureExtractor::AXES];
   // Pojedyncza próbka bez czujnika = luka, którą uzupełni GapFiller
   if (!features.convert(s, x)) return;
   gaps.add(s.t_ms, x, [](const float* v) { detector.addSample(v); }, breakModelWindow);
   runModel(s.t_ms);
+  drainStats();
 }
 
 // ---------------------------------------------------------------------------
@@ -271,7 +305,8 @@ static void handleCommand(const BleCommand& c) {
       radio.sendCommand(Link::Command::TARE);
       break;
     case BleCommand::Info:
-      ble.sendText("INFO:" + String(Proto::VERSION) + ":20:" + firmwareText());
+      // Pola po firmware: tryb pracy i "sum" = urządzenie przysyła podsumowania (GETSUM, DEL, MODE)
+      ble.sendText("INFO:" + String(Proto::VERSION) + ":20:" + firmwareText() + ":" + (devMode ? "DEV" : "USER") + ":sum");
       sendLink();
       if (sessionActive) ble.sendText(Messages::session(sessionLog.current(), false));
       if (hasCal) ble.sendText(Messages::cal(calTag, calTms, cal));
@@ -290,6 +325,24 @@ static void handleCommand(const BleCommand& c) {
       else startDownload(sessionLog.sessions().back().uid, 0);
       break;
     case BleCommand::Done: sessionLog.markDownloaded(c.uid); break;
+    case BleCommand::GetSummary:
+      if (sessionActive && sessionLog.current().uid == c.uid) ble.sendText("ERR:BUSY");
+      else if (!downloader.startSummary(c.uid)) ble.sendText("ERR:NOT_FOUND");
+      break;
+    case BleCommand::Delete:
+      if (sessionActive && sessionLog.current().uid == c.uid) ble.sendText("ERR:BUSY");
+      else if (sessionLog.remove(c.uid)) ble.sendText("ACK:DEL:" + Messages::uidText(c.uid));
+      else ble.sendText("ERR:NOT_FOUND");
+      break;
+    case BleCommand::Mode:
+      if (c.dev != devMode) {
+        devMode = c.dev;
+        prefs.putBool("dev", devMode);
+        liveCount = 0;
+        Serial.printf("[TRYB] %s\n", devMode ? "deweloperski" : "zwykly");
+      }
+      ble.sendText(String("ACK:MODE:") + (devMode ? "DEV" : "USER"));
+      break;
     case BleCommand::Rate: ble.sendText("ACK:RATE:20"); break;  // model wymaga 20 Hz
     case BleCommand::None: break;
   }
@@ -390,6 +443,9 @@ void setup() {
   display.begin();
   if (!EventDetector::labelsMatch()) Serial.println("BLAD: kolejnosc etykiet modelu inna niz w ClimbingEvent.h");
   sessionLog.begin();
+  prefs.begin("ropesync", false);
+  devMode = prefs.getBool("dev", false);
+  Serial.printf("[TRYB] %s\n", devMode ? "deweloperski (surowe dane)" : "zwykly (podsumowania)");
   ble.begin(Config::BLE_NAME);
   if (!radio.begin()) Serial.println("BLAD: radio nie odpowiada");
 }

@@ -3,7 +3,7 @@
 namespace Config {
 // --- Identyfikacja (telefon łączy się tylko z tym urządzeniem) ---
 constexpr const char* BLE_NAME = "RopeSync";
-constexpr const char* FIRMWARE_VERSION = "2.0.0";
+constexpr const char* FIRMWARE_VERSION = "2.1.0";
 
 // --- Piny ---
 constexpr int TFT_CS = 5, TFT_DC = 2, TFT_RST = 4;

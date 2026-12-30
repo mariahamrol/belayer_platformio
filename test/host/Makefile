@@ -1,5 +1,6 @@
 # Testy na komputerze (bez ESP32): make -C test/host
 #   logic – radio, luki, zdarzenia, format logu, protokół
+#   stats – parametry przejścia (wysokość, siła, spadek, profil) – te same wyniki co w aplikacji
 #   model – prawdziwy model Edge Impulse na nagraniach z src/test_data.h + logika alarmów
 ROOT := ../..
 OUT ?= /tmp/ropesync_belayer_test
@@ -11,12 +12,18 @@ EIFLAGS := $(FLAGS) -w -I$(EI) -I$(SDK)/third_party/flatbuffers/include -I$(SDK)
 EISRC := $(shell find $(SDK)/classifier $(SDK)/dsp $(SDK)/tensorflow $(EI)/tflite-model \( -name '*.cpp' -o -name '*.cc' -o -name '*.c' \))
 EIOBJ := $(patsubst $(EI)/%,$(OUT)/ei/%.o,$(EISRC))
 
-all: logic model
+all: logic stats model
 
 logic: $(OUT)/logic
 	$(OUT)/logic
 model: $(OUT)/model
 	$(OUT)/model
+stats: $(OUT)/stats
+	$(OUT)/stats
+
+$(OUT)/stats: test_stats.cpp $(ROOT)/src/SessionStats.h $(ROOT)/src/EventManager.h $(ROOT)/src/LogFormat.h
+	@mkdir -p $(OUT)
+	@g++ $(FLAGS) -Wall -Wextra test_stats.cpp -o $@
 
 $(OUT)/logic: test_logic.cpp $(wildcard $(ROOT)/src/*.h $(ROOT)/include/*.h) $(ROOT)/src/EventManager.cpp $(ROOT)/src/FeatureExtractor.cpp
 	@mkdir -p $(OUT)
@@ -28,4 +35,4 @@ $(OUT)/model: test_model.cpp ei_host.cpp $(ROOT)/src/EventManager.cpp $(ROOT)/sr
 $(OUT)/ei/%.o: $(EI)/%
 	@mkdir -p $(dir $@)
 	@$(if $(filter %.c,$<),gcc $(filter-out -std=c++17,$(EIFLAGS)),g++ $(EIFLAGS)) -c $< -o $@
-.PHONY: all logic model
+.PHONY: all logic stats model

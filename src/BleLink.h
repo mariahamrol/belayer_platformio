@@ -4,8 +4,9 @@
 #include <Arduino.h>
 
 struct BleCommand {
-  enum Type : uint8_t { None, Start, Stop, Tare, Info, Time, List, Get, Done, Rate, Sync } type = None;
-  uint32_t uid = 0;    // GET, DONE
+  enum Type : uint8_t { None, Start, Stop, Tare, Info, Time, List, Get, Done, Rate, Sync, GetSummary, Delete, Mode } type = None;
+  uint32_t uid = 0;    // GET, GETSUM, DONE, DEL
+  bool dev = false;    // MODE: true = deweloperski (surowe dane), false = zwykły
   uint32_t from = 0;   // GET: pierwsza potrzebna próbka
   int64_t unixMs = 0;  // TIME
 };

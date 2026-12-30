@@ -5,10 +5,13 @@
 #include <vector>
 #include "EventManager.h"
 #include "LogFormat.h"
+#include "SessionStats.h"
 
 struct SessionMeta {
-  static constexpr uint32_t MAGIC = 0x314C5352;  // "RSL1"
-  static constexpr uint8_t ENDED = 1, DOWNLOADED = 2, INTERRUPTED = 4, NO_SPACE = 8;
+  // "RSL2": opis sesji z podsumowaniem (pliki "RSL1" ze starszego firmware są przy starcie usuwane)
+  static constexpr uint32_t MAGIC = 0x324C5352;
+  // RAW = sesja ma surowe próbki i wyniki modelu (tryb deweloperski)
+  static constexpr uint8_t ENDED = 1, DOWNLOADED = 2, INTERRUPTED = 4, NO_SPACE = 8, RAW = 16;
   uint32_t magic = MAGIC;
   uint32_t uid = 0;  // losowy numer, po którym telefon rozpoznaje sesję
   uint32_t fileNo = 0;
@@ -24,6 +27,8 @@ struct SessionMeta {
   uint8_t rateHz = 20;
   uint8_t flags = 0;
   char firmware[21] = {0};
+  uint32_t receivedSamples = 0;  // ile próbek doszło od wspinacza (straty = sentSamples - receivedSamples)
+  Stats::Summary summary;        // wysokość, siła, liczba zdarzeń według typu
 };
 
 class SessionLog {
@@ -33,19 +38,23 @@ class SessionLog {
   // Zegar z telefonu; uzupełnia też daty sesji zaczętych od włączenia urządzenia
   void setUnixTime(int64_t unixMs);
 
-  bool start(uint8_t tag, uint8_t rateHz, const char* firmware);
+  // raw = zapisuj też surowe próbki i wyniki modelu (tryb deweloperski)
+  bool start(uint8_t tag, uint8_t rateHz, const char* firmware, bool raw);
   bool active() const { return active_; }
   SessionMeta& current() { return meta_; }  // opis trwającej (lub ostatniej) sesji
   void sample(const Proto::WireSample& s);
   void cal(uint32_t tMs, const Link::CalPayload& c);
   void prediction(const Proto::Prediction& p);
-  void event(const DetectedEvent& e);
+  void eventParams(const Stats::EventParams& e);
+  void profile(uint16_t second, int16_t heightCm);
+  void setSummary(const Stats::Summary& s) { meta_.summary = s; }
   void end(uint32_t sentSamples, uint16_t overruns, bool interrupted);
   void maintain();  // okresowy zapis i pilnowanie miejsca – wołać w loop()
 
   const std::vector<SessionMeta>& sessions() const { return sessions_; }
   const SessionMeta* find(uint32_t uid) const;
   void markDownloaded(uint32_t uid);
+  bool remove(uint32_t uid);  // sesja odrzucona przez użytkownika (DEL); trwającej nie usuwa
   fs::File openData(const SessionMeta& m);
   bool full() const { return active_ && (meta_.flags & SessionMeta::NO_SPACE); }
 
