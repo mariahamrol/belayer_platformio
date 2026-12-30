@@ -2,6 +2,7 @@
 #   logic – radio, luki, zdarzenia, format logu, protokół
 #   stats – parametry przejścia (wysokość, siła, spadek, profil) – te same wyniki co w aplikacji
 #   model – prawdziwy model Edge Impulse na nagraniach z src/test_data.h + logika alarmów
+#   scenario – scenariusze belayer-demo przez model: czy wykrywa dokładnie zapowiadane zdarzenia
 ROOT := ../..
 OUT ?= /tmp/ropesync_belayer_test
 EI := $(ROOT)/lib/ClimbingEvents/src
@@ -12,7 +13,7 @@ EIFLAGS := $(FLAGS) -w -I$(EI) -I$(SDK)/third_party/flatbuffers/include -I$(SDK)
 EISRC := $(shell find $(SDK)/classifier $(SDK)/dsp $(SDK)/tensorflow $(EI)/tflite-model \( -name '*.cpp' -o -name '*.cc' -o -name '*.c' \))
 EIOBJ := $(patsubst $(EI)/%,$(OUT)/ei/%.o,$(EISRC))
 
-all: logic stats model
+all: logic stats model scenario
 
 logic: $(OUT)/logic
 	$(OUT)/logic
@@ -20,6 +21,8 @@ model: $(OUT)/model
 	$(OUT)/model
 stats: $(OUT)/stats
 	$(OUT)/stats
+scenario: $(OUT)/scenario
+	$(OUT)/scenario
 
 $(OUT)/stats: test_stats.cpp $(ROOT)/src/SessionStats.h $(ROOT)/src/EventManager.h $(ROOT)/src/LogFormat.h
 	@mkdir -p $(OUT)
@@ -32,7 +35,10 @@ $(OUT)/logic: test_logic.cpp $(wildcard $(ROOT)/src/*.h $(ROOT)/include/*.h) $(R
 $(OUT)/model: test_model.cpp ei_host.cpp $(ROOT)/src/EventManager.cpp $(ROOT)/src/EventRules.h $(ROOT)/src/EventDetector.h $(EIOBJ)
 	@g++ $(EIFLAGS) test_model.cpp ei_host.cpp $(ROOT)/src/EventManager.cpp $(EIOBJ) -o $@
 
+$(OUT)/scenario: test_scenario.cpp ei_host.cpp $(ROOT)/src/EventManager.cpp $(ROOT)/src/EventRules.h $(ROOT)/src/EventDetector.h $(EIOBJ)
+	@g++ $(EIFLAGS) test_scenario.cpp ei_host.cpp $(ROOT)/src/EventManager.cpp $(EIOBJ) -o $@
+
 $(OUT)/ei/%.o: $(EI)/%
 	@mkdir -p $(dir $@)
 	@$(if $(filter %.c,$<),gcc $(filter-out -std=c++17,$(EIFLAGS)),g++ $(EIFLAGS)) -c $< -o $@
-.PHONY: all logic stats model
+.PHONY: all logic stats model scenario

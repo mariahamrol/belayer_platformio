@@ -13,31 +13,42 @@ constexpr uint32_t FIRST_FILE = 1;    // pętla: odpadnięcie po ok. 15 s
 constexpr uint32_t IDLE_FILE = 4;     // poza sesją: samo wspinanie, bez zdarzeń
 constexpr uint16_t END = 0xFFFF;      // do końca nagrania
 
-// Fragment nagrania [from, to) - numery plików i etykiety: test_data.h (wypisuje je "s")
+// Fragment nagrania [from, to) - numery plików i etykiety: test_data.h
 struct Part { uint8_t file; uint16_t from; uint16_t to; };
 struct Scenario {
   const char* name;
-  const char* expected;  // co powinna pokazać aplikacja (wg etykiet nagrań; model może się pomylić)
+  const char* expected;  // co wykrywa model (sprawdzone: make -C test/host scenario)
   const Part* parts;
   uint8_t count;
   uint16_t gapAtS;       // 0 = bez utraty łączności
   uint16_t gapS;
 };
 
-constexpr Part CLEAN[] = {{0, 0, END}, {15, 0, END}, {7, 0, END}, {14, 0, END}};
-constexpr Part FALLS[] = {{0, 0, 561}, {1, 0, END}, {6, 0, END}, {15, 0, END}};
-constexpr Part BLOCKS[] = {{0, 0, 561}, {12, 0, END}, {13, 0, END}, {14, 0, END}};
-constexpr Part SHORT_ROPE[] = {{2, 0, END}, {5, 0, END}, {10, 0, END}};
-constexpr Part MIXED[] = {{0, 0, 561}, {1, 0, END}, {12, 0, END}, {2, 0, END}, {15, 0, END}};
+// Fragmenty dobrane tak, żeby model wykrywał dokładnie zapowiadane zdarzenia: ok. 3 s zapasu (okno modelu)
+// przed i po każdym zdarzeniu, a między nimi wspinanie, w którym model nic nie wykrywa (plik 15).
+// Model sam w sobie daje fałszywe zdarzenia na części nagrań (make -C test/host model) - tych miejsc unikamy.
+// Zmiana fragmentów: najpierw test/host/test_scenario.cpp, potem tutaj.
+constexpr Part S = {15, 0, END};
+constexpr Part CLIP_A = {0, 150, 420}, CLIP_B = {0, 720, 960}, CLIP_7 = {7, 0, END}, CLIP_8 = {8, 470, 680},
+               CLIP_16 = {16, 1580, END};
+constexpr Part FALL_1 = {1, 230, 325};
+constexpr Part BLOCK_11 = {11, 950, 2060};  // lina luźna -> ok. 400 N przez 50 s -> luźna
+constexpr Part SR_A = {16, 40, 210}, SR_B = {16, 1110, 1320};
+
+constexpr Part CLEAN[] = {S, CLIP_A, S, CLIP_7, CLIP_B, CLIP_8, CLIP_16};
+constexpr Part FALLS[] = {S, CLIP_A, S, FALL_1, S, CLIP_7, S, FALL_1, S};
+constexpr Part BLOCKS[] = {S, CLIP_A, S, BLOCK_11, S, CLIP_7};
+constexpr Part SHORT_ROPE[] = {SR_A, S, SR_B, S};
+constexpr Part MIXED[] = {SR_A, CLIP_B, S, FALL_1, S, BLOCK_11, S, CLIP_7};
 
 constexpr Scenario SCENARIOS[] = {
-  {"petla", "wszystkie nagrania po kolei, bez konca", nullptr, 0, 0, 0},
-  {"czyste", "7 wpinek, bez odpadniec i blokow, ok. 2 min, ok. 9 m", CLEAN, 4, 0, 0},
-  {"odpadniecia", "2 odpadniecia, 3 wpinki, ok. 2 min, ok. 2,5 m", FALLS, 4, 0, 0},
-  {"blok", "2 bloki, 2 wpinki, ok. 80 s, ok. 6 m", BLOCKS, 4, 0, 0},
-  {"krotka lina", "2 krotkie liny, 5 wpinek, ok. 80 s, ok. 4 m", SHORT_ROPE, 3, 0, 0},
-  {"utrata lacznosci", "jak czyste + 8 s bez zasiegu w 40 s (3 s utracone, 5 s dochodzi pozniej)", CLEAN, 4, 40, 8},
-  {"mieszane", "odpadniecie, blok, krotka lina, 5 wpinek, ok. 2:45, ok. 7 m", MIXED, 5, 0, 0},
+  {"petla", "wszystkie nagrania po kolei, bez konca (model wykrywa tez falszywe zdarzenia)", nullptr, 0, 0, 0},
+  {"czyste", "5 wpinek, ok. 1:40, ok. 5,5 m", CLEAN, 7, 0, 0},
+  {"odpadniecia", "2 wpinki, 2 odpadniecia, ok. 2:05, ok. 6 m", FALLS, 9, 0, 0},
+  {"blok", "2 wpinki, 1 blok (50 s) + 2 krotkie liny przy napinaniu/luzowaniu, ok. 2:15", BLOCKS, 6, 0, 0},
+  {"krotka lina", "4 wpinki, 2 krotkie liny, ok. 55 s", SHORT_ROPE, 4, 0, 0},
+  {"utrata lacznosci", "jak czyste + 8 s bez zasiegu w 40 s (3 s utracone, 5 s dochodzi pozniej)", CLEAN, 7, 40, 8},
+  {"mieszane", "4 wpinki, odpadniecie, blok, 3 krotkie liny, ok. 2:25", MIXED, 8, 0, 0},
 };
 constexpr uint8_t SCENARIO_COUNT = sizeof(SCENARIOS) / sizeof(SCENARIOS[0]);
 }  // namespace

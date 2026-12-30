@@ -18,17 +18,17 @@ Tryb ustawia aplikacja (`MODE:DEV` / `MODE:USER`, zależnie od konta) i urządze
 
 Goły devkit ESP32 udaje wspinacza, odtwarzając oznaczone fragmenty nagrań z `src/test_data.h`, z ciągłą wysokością od 0 m. W Serial Monitorze (`pio device monitor`, echo i koniec linii ustawione w `platformio.ini`): `s` + Enter – lista, `s 2` + Enter – wybór scenariusza. Wybór niczego nie uruchamia: obowiązuje od następnej sesji, którą zaczyna aplikacja albo przycisk BOOT; scenariusz kończy ją sam. Wybór trwa do restartu ESP (potem znowu 0).
 
-| nr | scenariusz | czego się spodziewać (wg etykiet nagrań) |
+| nr | scenariusz | co wykrywa model |
 |---|---|---|
-| 0 | pętla | wszystkie nagrania po kolei, bez końca (domyślny) |
-| 1 | czyste | 7 wpinek, bez odpadnięć i bloków, ok. 2 min, ok. 9 m |
-| 2 | odpadnięcia | 2 odpadnięcia, 3 wpinki, ok. 2 min |
-| 3 | blok | 2 bloki, 2 wpinki, ok. 80 s |
-| 4 | krótka lina | 2 krótkie liny, 5 wpinek, ok. 80 s |
+| 0 | pętla | wszystkie nagrania po kolei, bez końca (domyślny); model wykrywa też fałszywe zdarzenia |
+| 1 | czyste | 5 wpinek, ok. 1:40, ok. 5,5 m |
+| 2 | odpadnięcia | 2 wpinki, 2 odpadnięcia, ok. 2:05 |
+| 3 | blok | 2 wpinki, 1 blok (50 s) + 2 krótkie liny przy napinaniu i luzowaniu liny, ok. 2:15 |
+| 4 | krótka lina | 4 wpinki, 2 krótkie liny, ok. 55 s |
 | 5 | utrata łączności | jak „czyste” + 8 s bez zasięgu w 40. sekundzie: 3 s próbek ginie, 5 s dochodzi z opóźnieniem |
-| 6 | mieszane | odpadnięcie, blok, krótka lina, 5 wpinek, ok. 2:45 |
+| 6 | mieszane | 4 wpinki, odpadnięcie, blok, 3 krótkie liny, ok. 2:25 |
 
-Model może się pomylić względem etykiet – różnice są informacją o modelu, nie błędem demo. Komendy z telefonu (`MODE`, `GETSUM`, `DONE`, `DEL`) widać w logu jako `[TRYB]` / `[TEL]`.
+Opisy mówią, co wykrywa model, a nie co jest w etykietach nagrań: na części nagrań model daje fałszywe zdarzenia (`make -C test/host model`), więc scenariusze składają się z fragmentów z ok. 3 s zapasu przed i po zdarzeniu, a między nimi jest wspinanie bez wykryć. `make -C test/host scenario` sprawdza scenariusze prawdziwym modelem – po zmianie fragmentów albo nowym modelu musi pokazać OK. Na urządzeniu wynik może się minimalnie różnić (moment uruchomienia modelu, luki w łączności). Komendy z telefonu (`MODE`, `GETSUM`, `DONE`, `DEL`) widać w logu jako `[TRYB]` / `[TEL]`.
 ## Wgrywanie (PlatformIO)
 
 `pio run -e belayer -t upload`. Pierwsze wgranie zmienia podział pamięci (`partitions.csv`: program 1,94 MB, log 2 MB), a pierwsze uruchomienie formatuje pamięć logów i trwa kilka sekund dłużej.
@@ -72,9 +72,10 @@ Progi, liczba potwierdzeń i dźwięk każdej klasy są w `src/EventRules.h`. Mo
 make -C test/host logic   # pakiety, luki, zdarzenia, format logu
 make -C test/host stats   # parametry przejścia (to samo syntetyczne przejście co test w aplikacji)
 make -C test/host model   # prawdziwy model na nagraniach: wykryte zdarzenia i fałszywe alarmy
+make -C test/host scenario  # scenariusze belayer-demo: czy model wykrywa dokładnie zapowiadane zdarzenia
 ```
 
 `test/host/` nie jest częścią firmware. 
 ## Podmiana modelu
 
-Podmień zawartość `lib/ClimbingEvents/src` na eksport z Edge Impulse (biblioteka Arduino). Długość okna i nazwa pliku `*_inferencing_*.h` nie mają znaczenia, kod bierze je z modelu. Klasy, 8 kanałów i 20 Hz muszą zostać te same, inaczej kompilacja albo start programu zgłosi błąd. Potem uruchom `make -C test/host model` i sprawdź, czy progi nadal pasują.
+Podmień zawartość `lib/ClimbingEvents/src` na eksport z Edge Impulse (biblioteka Arduino). Długość okna i nazwa pliku `*_inferencing_*.h` nie mają znaczenia, kod bierze je z modelu. Klasy, 8 kanałów i 20 Hz muszą zostać te same, inaczej kompilacja albo start programu zgłosi błąd. Potem uruchom `make -C test/host model` i sprawdź, czy progi nadal pasują, oraz `make -C test/host scenario` (scenariusze demo).
