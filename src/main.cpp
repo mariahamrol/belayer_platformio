@@ -324,12 +324,17 @@ static void handleCommand(const BleCommand& c) {
       if (sessionLog.sessions().empty()) { ble.sendText("META:0"); ble.sendText("END"); }
       else startDownload(sessionLog.sessions().back().uid, 0);
       break;
-    case BleCommand::Done: sessionLog.markDownloaded(c.uid); break;
+    case BleCommand::Done:
+      Serial.printf("[TEL] sesja %s zapisana w telefonie\n", Messages::uidText(c.uid).c_str());
+      sessionLog.markDownloaded(c.uid);
+      break;
     case BleCommand::GetSummary:
+      Serial.printf("[TEL] pobranie podsumowania %s\n", Messages::uidText(c.uid).c_str());
       if (sessionActive && sessionLog.current().uid == c.uid) ble.sendText("ERR:BUSY");
       else if (!downloader.startSummary(c.uid)) ble.sendText("ERR:NOT_FOUND");
       break;
     case BleCommand::Delete:
+      Serial.printf("[TEL] usuniecie sesji %s\n", Messages::uidText(c.uid).c_str());
       if (sessionActive && sessionLog.current().uid == c.uid) ble.sendText("ERR:BUSY");
       else if (sessionLog.remove(c.uid)) ble.sendText("ACK:DEL:" + Messages::uidText(c.uid));
       else ble.sendText("ERR:NOT_FOUND");
@@ -339,8 +344,8 @@ static void handleCommand(const BleCommand& c) {
         devMode = c.dev;
         prefs.putBool("dev", devMode);
         liveCount = 0;
-        Serial.printf("[TRYB] %s\n", devMode ? "deweloperski" : "zwykly");
       }
+      Serial.printf("[TRYB] %s (ustawiony przez telefon)\n", devMode ? "deweloperski" : "zwykly");
       ble.sendText(String("ACK:MODE:") + (devMode ? "DEV" : "USER"));
       break;
     case BleCommand::Rate: ble.sendText("ACK:RATE:20"); break;  // model wymaga 20 Hz
@@ -403,6 +408,7 @@ static void serialCommands() {
   s.trim();
 #if BELAYER_DEMO
   if (s.startsWith("t ")) { runModelTest(s); return; }
+  if (s == "s" || s.startsWith("s ")) { radio.serialCommand(s); return; }
 #endif
   if (!s.startsWith("e ")) return;
   // Próba dźwięku: e fall / e clip / e shortRope

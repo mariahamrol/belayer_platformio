@@ -9,15 +9,65 @@ constexpr int DEMO_BUTTON_PIN = 0;           // przycisk BOOT na devkicie = star
 constexpr float P0_PA = 100000.0f;
 constexpr float COUNTS_PER_N = 445.16017f;
 constexpr float TRAINING_COUNTS = 500.0f;  // skala, przy której powstały nagrania
-constexpr uint32_t FIRST_FILE = 1;    // odpadnięcie po ok. 15 s
+constexpr uint32_t FIRST_FILE = 1;    // pętla: odpadnięcie po ok. 15 s
+constexpr uint32_t IDLE_FILE = 4;     // poza sesją: samo wspinanie, bez zdarzeń
+constexpr uint16_t END = 0xFFFF;      // do końca nagrania
+
+// Fragment nagrania [from, to) - numery plików i etykiety: test_data.h (wypisuje je "s")
+struct Part { uint8_t file; uint16_t from; uint16_t to; };
+struct Scenario {
+  const char* name;
+  const char* expected;  // co powinna pokazać aplikacja (wg etykiet nagrań; model może się pomylić)
+  const Part* parts;
+  uint8_t count;
+  uint16_t gapAtS;       // 0 = bez utraty łączności
+  uint16_t gapS;
+};
+
+constexpr Part CLEAN[] = {{0, 0, END}, {15, 0, END}, {7, 0, END}, {14, 0, END}};
+constexpr Part FALLS[] = {{0, 0, 561}, {1, 0, END}, {6, 0, END}, {15, 0, END}};
+constexpr Part BLOCKS[] = {{0, 0, 561}, {12, 0, END}, {13, 0, END}, {14, 0, END}};
+constexpr Part SHORT_ROPE[] = {{2, 0, END}, {5, 0, END}, {10, 0, END}};
+constexpr Part MIXED[] = {{0, 0, 561}, {1, 0, END}, {12, 0, END}, {2, 0, END}, {15, 0, END}};
+
+constexpr Scenario SCENARIOS[] = {
+  {"petla", "wszystkie nagrania po kolei, bez konca", nullptr, 0, 0, 0},
+  {"czyste", "7 wpinek, bez odpadniec i blokow, ok. 2 min, ok. 9 m", CLEAN, 4, 0, 0},
+  {"odpadniecia", "2 odpadniecia, 3 wpinki, ok. 2 min, ok. 2,5 m", FALLS, 4, 0, 0},
+  {"blok", "2 bloki, 2 wpinki, ok. 80 s, ok. 6 m", BLOCKS, 4, 0, 0},
+  {"krotka lina", "2 krotkie liny, 5 wpinek, ok. 80 s, ok. 4 m", SHORT_ROPE, 3, 0, 0},
+  {"utrata lacznosci", "jak czyste + 8 s bez zasiegu w 40 s (3 s utracone, 5 s dochodzi pozniej)", CLEAN, 4, 40, 8},
+  {"mieszane", "odpadniecie, blok, krotka lina, 5 wpinek, ok. 2:45, ok. 7 m", MIXED, 5, 0, 0},
+};
+constexpr uint8_t SCENARIO_COUNT = sizeof(SCENARIOS) / sizeof(SCENARIOS[0]);
 }  // namespace
 
 bool DemoClimber::begin() {
   pinMode(DEMO_BUTTON_PIN, INPUT_PULLUP);
   restart(false);
   Serial.println("!!! TRYB DEMO: wspinacz jest udawany (nagrania z test_data.h), radio wylaczone !!!");
-  Serial.println("Start/stop: aplikacja albo krotkie wcisniecie BOOT");
+  Serial.println("Start/stop: aplikacja albo krotkie wcisniecie BOOT. Scenariusz: \"s\" (lista), \"s <nr>\" (wybor)");
+  printScenarios();
   return true;
+}
+
+void DemoClimber::printScenarios() const {
+  for (uint8_t i = 0; i < SCENARIO_COUNT; i++)
+    Serial.printf("  %c %u %-17s %s\n", i == scenario_ ? '*' : ' ', i, SCENARIOS[i].name, SCENARIOS[i].expected);
+}
+
+void DemoClimber::serialCommand(const String& command) {
+  int n = -1;
+  if (sscanf(command.c_str(), "s %d", &n) == 1) {
+    if (n < 0 || n >= SCENARIO_COUNT) {
+      Serial.println("[DEMO] nie ma takiego scenariusza");
+    } else {
+      scenario_ = n;
+      Serial.printf("[DEMO] scenariusz %u (%s)%s\n", n, SCENARIOS[n].name, session_ ? " - od nastepnej sesji" : "");
+    }
+    return;
+  }
+  printScenarios();
 }
 
 void DemoClimber::restart(bool session) {
@@ -27,9 +77,36 @@ void DemoClimber::restart(bool session) {
   seq_ = 0;
   startMs_ = millis();
   nextSampleMs_ = startMs_ + 50;
-  file_ = FIRST_FILE;
-  pos_ = 0;
   statusDue_ = calDue_ = true;
+  stopDue_ = false;
+  inGap_ = gapDone_ = false;
+  bufCount_ = bufHead_ = 0;
+  lostInGap_ = 0;
+  activeScenario_ = session ? scenario_ : 0;
+  part_ = 0;
+  if (session && activeScenario_ != 0) {
+    Serial.printf("[DEMO] scenariusz %s: %s\n", SCENARIOS[activeScenario_].name, SCENARIOS[activeScenario_].expected);
+    altOffset_ = 0;
+    lastAlt_ = 0;
+    beginPart();
+  } else {
+    file_ = session ? FIRST_FILE : IDLE_FILE;
+    pos_ = 0;
+  }
+}
+
+// Początek fragmentu: wysokość ciągła z poprzednim (pierwszy fragment zaczyna od 0 m)
+void DemoClimber::beginPart() {
+  const Part& p = SCENARIOS[activeScenario_].parts[part_];
+  file_ = p.file;
+  pos_ = p.from;
+  partEnd_ = p.to == END ? TEST_FILES[file_].samples : p.to;
+  altOffset_ = lastAlt_ - TEST_FILES[file_].data[pos_ * 8 + 7];
+}
+
+void DemoClimber::finishScenario() {
+  Serial.printf("[DEMO] koniec scenariusza %s - wspinacz konczy sesje\n", SCENARIOS[activeScenario_].name);
+  stopDue_ = true;
 }
 
 void DemoClimber::sendCommand(uint8_t command) {
@@ -47,11 +124,33 @@ void DemoClimber::sendCommand(uint8_t command) {
   }
 }
 
+// Następna próbka nagrania; false = koniec scenariusza
+bool DemoClimber::nextFrame(const float*& v) {
+  if (activeScenario_ == 0) {
+    v = &TEST_FILES[file_].data[pos_ * 8];
+    if (++pos_ >= TEST_FILES[file_].samples) {
+      pos_ = 0;
+      // Poza sesją w kółko jedno spokojne nagranie, w sesji wszystkie po kolei
+      if (session_) file_ = (file_ + 1) % TEST_FILE_COUNT;
+    }
+    return true;
+  }
+  if (pos_ >= partEnd_) {
+    if (++part_ >= SCENARIOS[activeScenario_].count) return false;
+    beginPart();
+  }
+  v = &TEST_FILES[file_].data[pos_ * 8];
+  pos_++;
+  return true;
+}
+
 void DemoClimber::fillSample(RadioMessage& out) {
-  const float* v = &TEST_FILES[file_].data[pos_ * 8];
-  if (++pos_ >= TEST_FILES[file_].samples) {
-    pos_ = 0;
-    file_ = (file_ + 1) % TEST_FILE_COUNT;
+  const float* v = nullptr;
+  if (!nextFrame(v)) return;
+  float alt = v[7];
+  if (activeScenario_ != 0) {
+    alt += altOffset_;
+    lastAlt_ = alt;
   }
   out = RadioMessage();
   out.type = RadioMessage::Sample;
@@ -68,7 +167,7 @@ void DemoClimber::fillSample(RadioMessage& out) {
   s.gz = Proto::toI16(v[5], Proto::GYRO_LSB_PER_DPS);
   s.load_raw = static_cast<int32_t>(lroundf(v[6] * TRAINING_COUNTS));
   s.qw = 16384;
-  s.pressure_pa = P0_PA * powf(1.0f - v[7] / 44330.0f, 5.255f);
+  s.pressure_pa = P0_PA * powf(1.0f - alt / 44330.0f, 5.255f);
 }
 
 bool DemoClimber::poll(RadioMessage& out) {
@@ -79,8 +178,27 @@ bool DemoClimber::poll(RadioMessage& out) {
     buttonMs_ = now;
     if (down) sendCommand(session_ ? Link::Command::STOP : Link::Command::START);
   }
+  // Koniec scenariusza = wspinacz kończy sesję (jak przytrzymany przycisk)
+  if (stopDue_ && !inGap_ && bufCount_ == 0) sendCommand(Link::Command::STOP);
 
-  if (statusDue_ || static_cast<int32_t>(now - nextStatusMs_) >= 0) {
+  // Utrata łączności w scenariuszu: wspinacz nic nie wysyła, ale dalej mierzy
+  const Scenario& sc = SCENARIOS[activeScenario_];
+  if (session_ && sc.gapAtS && !gapDone_) {
+    const uint32_t t = now - startMs_;
+    if (!inGap_ && t >= sc.gapAtS * 1000UL) {
+      inGap_ = true;
+      gapStartMs_ = now;
+      Serial.printf("[DEMO] wspinacz poza zasiegiem przez %u s\n", sc.gapS);
+    } else if (inGap_ && now - gapStartMs_ >= sc.gapS * 1000UL) {
+      inGap_ = false;
+      gapDone_ = true;
+      Serial.printf("[DEMO] wspinacz wrocil: %lu probek utraconych, %u dochodzi z opoznieniem\n",
+                    static_cast<unsigned long>(lostInGap_), bufCount_);
+      statusDue_ = true;
+    }
+  }
+
+  if (!inGap_ && (statusDue_ || static_cast<int32_t>(now - nextStatusMs_) >= 0)) {
     statusDue_ = false;
     nextStatusMs_ = now + (session_ ? 1000 : 100);
     using namespace Link;
@@ -94,7 +212,7 @@ bool DemoClimber::poll(RadioMessage& out) {
     memcpy(out.status.firmware, "sim-demo", 8);
     return true;
   }
-  if (calDue_) {
+  if (!inGap_ && calDue_) {
     using namespace Link;
     calDue_ = false;
     out = RadioMessage();
@@ -109,9 +227,34 @@ bool DemoClimber::poll(RadioMessage& out) {
     out.cal.tempCentiC = 2000;
     return true;
   }
-  if (static_cast<int32_t>(now - nextSampleMs_) < 0) return false;
+
+  // Po powrocie zasięgu: najpierw zaległe próbki z bufora (tak jak wspinacz po zerwanym łączu)
+  if (!inGap_ && bufCount_ > 0) {
+    out = RadioMessage();
+    out.type = RadioMessage::Sample;
+    out.session = tag_;
+    out.sample = buffered_[(bufHead_ + GAP_BUFFER - bufCount_) % GAP_BUFFER];
+    bufCount_--;
+    return true;
+  }
+
+  if (static_cast<int32_t>(now - nextSampleMs_) < 0 || stopDue_) return false;
   nextSampleMs_ += 50;
-  fillSample(out);
+  RadioMessage sample;
+  fillSample(sample);
+  if (sample.type != RadioMessage::Sample) {  // koniec scenariusza
+    finishScenario();
+    return false;
+  }
+  if (inGap_) {
+    // Bufor wspinacza pełny - najstarsza próbka przepada
+    if (bufCount_ == GAP_BUFFER) lostInGap_++;
+    else bufCount_++;
+    buffered_[bufHead_] = sample.sample;
+    bufHead_ = (bufHead_ + 1) % GAP_BUFFER;
+    return false;
+  }
+  out = sample;
   return true;
 }
 
